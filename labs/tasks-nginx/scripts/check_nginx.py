@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+from tempfile import TemporaryDirectory
 import time
 
 import httpx
@@ -46,12 +47,18 @@ def stop(process):
 
 
 backend = proxy = None
-with (runtime / "check-api.log").open("w") as api_log, (runtime / "check-nginx.log").open("w") as nginx_log:
+with (
+    TemporaryDirectory(prefix="tasks-check-") as scratch,
+    (runtime / "check-api.log").open("w") as api_log,
+    (runtime / "check-nginx.log").open("w") as nginx_log,
+):
     try:
         command = [nginx, "-p", str(ROOT) + "/", "-c", "nginx.conf"]
         subprocess.run(command + ["-t"], check=True)
         backend = subprocess.Popen([uv, "run", "--locked", "uvicorn", "api.app:app",
-                                    "--host", "127.0.0.1", "--port", "8005"], stdout=api_log, stderr=api_log)
+                                    "--host", "127.0.0.1", "--port", "8005"],
+                                   env={**os.environ, "TASKS_DB_PATH": str(Path(scratch) / "tasks.sqlite3")},
+                                   stdout=api_log, stderr=api_log)
         with httpx.Client(timeout=3, trust_env=False) as client:
             wait_ready(client, "http://127.0.0.1:8005/apihealth", backend)
             proxy = subprocess.Popen(command + ["-g", "daemon off;"], stdout=nginx_log, stderr=nginx_log)
@@ -67,18 +74,23 @@ with (runtime / "check-api.log").open("w") as api_log, (runtime / "check-nginx.l
             assert client.get(base + "/api/tasks").json() == []
             created = client.post(base + "/api/tasks", json={"title": "Проверить nginx"})
             assert created.status_code == 201
-            task = {"id": 1, "title": "Проверить nginx"}
-            assert created.json() == task
+            task = created.json()
+            assert task["id"] == 1 and task["title"] == "Проверить nginx"
+            assert task["completed"] is False and task["created_at"].endswith("Z")
             assert client.get(base + "/api/tasks").json() == [task]
-            assert client.post(base + "/api/tasks", json={"title": " "}).status_code == 422
-            assert client.get(base + "/api/tasks").json() == [task]
+            invalid = client.post(base + "/api/tasks", json={"title": " "})
+            assert invalid.status_code == 400 and "error" in invalid.json()
+            changed = client.patch(base + "/api/tasks/1", json={"completed": True})
+            assert changed.status_code == 200 and changed.json()["completed"] is True
+            assert client.delete(base + "/api/tasks/1").status_code == 204
+            assert client.get(base + "/api/tasks").json() == []
             listeners = subprocess.check_output(["ss", "-ltnH", "sport = :8005"], text=True)
             assert "127.0.0.1:8005" in listeners and "0.0.0.0:8005" not in listeners
             stop(backend)
             assert client.get(base + "/").status_code == 200
             assert client.get(base + "/api/tasks").status_code == 502
             print(json.dumps({"static_page": 200, "health": "ok", "created": task,
-                              "post_status": 201, "invalid_status": 422,
+                              "post_status": 201, "invalid_status": 400,
                               "backend_bind": "127.0.0.1:8005", "static_without_backend": 200,
                               "api_without_backend": 502, "result": "passed"}, ensure_ascii=False, indent=2))
     finally:

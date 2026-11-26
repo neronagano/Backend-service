@@ -1,86 +1,187 @@
-const form = document.querySelector('#task-form');
+const taskForm = document.querySelector('#task-form');
 const titleInput = document.querySelector('#title');
-const submitButton = document.querySelector('#submit');
 const message = document.querySelector('#message');
 const tasksList = document.querySelector('#tasks');
+const empty = document.querySelector('#empty');
+const editor = document.querySelector('#editor');
+const editForm = document.querySelector('#edit-form');
+const editTitle = document.querySelector('#edit-title');
+const editError = document.querySelector('#edit-error');
+let editingTask = null;
+let busy = false;
 
 function showMessage(text, error = false) {
   message.textContent = text;
-  message.className = error ? 'error' : '';
+  message.classList.toggle('error', error);
+}
+
+function setEditError(text) {
+  editError.textContent = text;
+  editError.hidden = !text;
+}
+
+async function request(path, { method = 'GET', body } = {}) {
+  const options = { method };
+  if (body !== undefined) {
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(payload?.error || `Запрос завершился с ошибкой HTTP ${response.status}`);
+  }
+  if (response.status !== 204) return response.json();
+}
+
+function taskPath(task) {
+  return `/api/tasks/${task.id}`;
+}
+
+function createButton(text, action, title) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary-button';
+  button.textContent = text;
+  button.setAttribute('aria-label', `${text} задачу «${title}»`);
+  button.addEventListener('click', action);
+  return button;
+}
+
+function renderTask(task) {
+  const item = document.createElement('li');
+  const title = document.createElement('span');
+  title.className = task.completed ? 'task-title completed' : 'task-title';
+  title.textContent = task.title;
+
+  const completed = document.createElement('input');
+  completed.type = 'checkbox';
+  completed.checked = task.completed;
+  completed.setAttribute('aria-label', `Выполнено: ${task.title}`);
+  completed.addEventListener('change', async () => {
+    const value = completed.checked;
+    completed.checked = task.completed;
+    await runAction(async () => {
+      await request(taskPath(task), { method: 'PATCH', body: { completed: value } });
+      task.completed = value;
+      completed.checked = value;
+      title.classList.toggle('completed', value);
+      await refreshAfterChange('Статус задачи изменён');
+    });
+  });
+  const label = document.createElement('label');
+  label.className = 'task-completed';
+  label.append(completed, 'Выполнено');
+
+  const edit = createButton('Изменить', () => {
+    editingTask = task;
+    editTitle.value = task.title;
+    setEditError('');
+    editor.showModal();
+  }, task.title);
+  edit.dataset.editTask = task.id;
+  const remove = createButton('Удалить', () => runAction(async () => {
+    await request(taskPath(task), { method: 'DELETE' });
+    item.remove();
+    await refreshAfterChange('Задача удалена');
+  }), task.title);
+
+  const actions = document.createElement('div');
+  actions.className = 'task-actions';
+  actions.append(label, edit, remove);
+  item.append(title, actions);
+  return item;
 }
 
 async function loadTasks() {
-  const response = await fetch('/api/tasks');
-  if (!response.ok) throw new Error('Не удалось загрузить список задач');
-  const tasks = await response.json();
-  tasksList.replaceChildren();
-  for (const task of tasks) {
-    const item = document.createElement('li');
-    item.textContent = task.title;
-    tasksList.append(item);
-  }
+  const tasks = await request('/api/tasks');
+  tasksList.replaceChildren(...tasks.map(renderTask));
   document.querySelector('#count').textContent = tasks.length;
-  document.querySelector('#empty').hidden = tasks.length !== 0;
+  empty.textContent = 'Задач пока нет';
+  empty.hidden = tasks.length !== 0;
 }
 
-form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const title = titleInput.value.trim();
-  if (!title) {
-    showMessage('Нужно указать название задачи', true);
-    titleInput.focus();
-    return;
+function updateControls() {
+  for (const control of document.querySelectorAll('button, input, select')) {
+    control.disabled = busy;
   }
-  submitButton.disabled = true;
-  showMessage('Задача отправляется');
+}
+
+async function runAction(action) {
+  if (busy) return;
+  showMessage('');
+  busy = true;
+  updateControls();
   try {
-    const response = await fetch('/api/tasks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title }),
-    });
-    if (!response.ok) {
-      throw new Error(response.status === 422
-        ? 'Название должно содержать от 1 до 200 символов'
-        : 'Не удалось добавить задачу');
-    }
-    titleInput.value = '';
-    try {
-      await loadTasks();
-      showMessage('Задача добавлена');
-    } catch {
-      showMessage('Задача добавлена, но список не обновился. Нажмите «Обновить».', true);
-    }
-    titleInput.focus();
+    await action();
   } catch (error) {
-    showMessage(error.message, true);
+    if (editor.open) {
+      setEditError(error.message);
+    } else {
+      showMessage(error.message, true);
+    }
   } finally {
-    submitButton.disabled = false;
-  }
-});
-
-document.querySelector('#refresh').addEventListener('click', async () => {
-  try {
-    await loadTasks();
-    showMessage('Список обновлён');
-  } catch (error) {
-    showMessage(error.message, true);
-  }
-});
-
-async function initialize() {
-  try {
-    const response = await fetch('/apihealth');
-    if (!response.ok || (await response.json()).status !== 'ok') throw new Error();
-    document.querySelector('#health').textContent = 'Сервер доступен';
-  } catch {
-    document.querySelector('#health').textContent = 'Нет соединения с сервером';
-  }
-  try {
-    await loadTasks();
-  } catch (error) {
-    showMessage(error.message, true);
+    busy = false;
+    updateControls();
   }
 }
 
-initialize();
+async function refreshAfterChange(successMessage) {
+  try {
+    await loadTasks();
+    showMessage(successMessage);
+  } catch (error) {
+    showMessage(`${successMessage}. ${error.message}`, true);
+  }
+}
+
+taskForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  await runAction(async () => {
+    await request('/api/tasks', { method: 'POST', body: { title: titleInput.value.trim() } });
+    taskForm.reset();
+    await refreshAfterChange('Задача добавлена');
+  });
+  titleInput.focus();
+});
+
+editForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const taskId = editingTask.id;
+  await runAction(async () => {
+    setEditError('');
+    await request(taskPath(editingTask), { method: 'PATCH', body: { title: editTitle.value.trim() } });
+    editor.close();
+    await refreshAfterChange('Название изменено');
+  });
+  if (editor.open) {
+    editTitle.focus();
+  } else {
+    document.querySelector(`[data-edit-task="${taskId}"]`)?.focus();
+  }
+});
+document.querySelector('#cancel-edit').addEventListener('click', () => editor.close());
+editor.addEventListener('cancel', (event) => {
+  if (busy) event.preventDefault();
+});
+document.querySelector('#refresh').addEventListener('click', () => runAction(loadTasks));
+
+async function checkHealth() {
+  const health = document.querySelector('#health');
+  try {
+    const response = await request('/apihealth');
+    health.textContent = response.status === 'ok' ? 'Сервер доступен' : 'Сервер недоступен';
+  } catch {
+    health.textContent = 'Нет соединения с сервером';
+  }
+}
+
+checkHealth();
+runAction(async () => {
+  try {
+    await loadTasks();
+  } catch (error) {
+    empty.hidden = true;
+    throw error;
+  }
+});
