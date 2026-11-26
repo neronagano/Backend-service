@@ -10,10 +10,17 @@ const editError = document.querySelector('#edit-error');
 const filterForm = document.querySelector('#filter-form');
 const searchInput = document.querySelector('#search');
 const statusInput = document.querySelector('#status-filter');
+const pageSize = document.querySelector('#page-size');
+const previous = document.querySelector('#previous');
+const next = document.querySelector('#next');
+const pageNumber = document.querySelector('#page-number');
 let editingTask = null;
 let busy = false;
 let search = '';
 let statusFilter = 'all';
+let page = 1;
+let limit = 10;
+let totalPages = 0;
 
 function showMessage(text, error = false) {
   message.textContent = text;
@@ -98,19 +105,34 @@ function renderTask(task) {
   return item;
 }
 
-async function loadTasks() {
-  const params = new URLSearchParams({ q: search, status: statusFilter });
-  const tasks = await request(`/api/tasks?${params}`);
-  tasksList.replaceChildren(...tasks.map(renderTask));
-  document.querySelector('#count').textContent = tasks.length;
+function requestPage(requestedPage) {
+  const params = new URLSearchParams({ q: search, status: statusFilter, page: requestedPage, limit });
+  return request(`/api/tasks?${params}`);
+}
+
+async function loadTasks(requestedPage = page) {
+  let result = await requestPage(requestedPage);
+  const lastPage = Math.max(1, result.total_pages);
+  if (result.page > lastPage) {
+    result = await requestPage(lastPage);
+  }
+
+  page = result.page;
+  totalPages = result.total_pages;
+  tasksList.start = (page - 1) * result.limit + 1;
+  tasksList.replaceChildren(...result.items.map(renderTask));
+  document.querySelector('#count').textContent = result.total;
   empty.textContent = 'Задачи не найдены';
-  empty.hidden = tasks.length !== 0;
+  empty.hidden = result.items.length !== 0;
+  pageNumber.textContent = totalPages > 0 ? `Страница ${page} из ${totalPages}` : 'Страница 1';
 }
 
 function updateControls() {
   for (const control of document.querySelectorAll('button, input, select')) {
     control.disabled = busy;
   }
+  previous.disabled = busy || page <= 1;
+  next.disabled = busy || page >= totalPages;
 }
 
 async function runAction(action) {
@@ -176,9 +198,15 @@ filterForm.addEventListener('submit', (event) => {
   return runAction(async () => {
     search = searchInput.value.trim();
     statusFilter = statusInput.value;
-    await loadTasks();
+    await loadTasks(1);
   });
 });
+previous.addEventListener('click', () => runAction(() => loadTasks(page - 1)));
+next.addEventListener('click', () => runAction(() => loadTasks(page + 1)));
+pageSize.addEventListener('change', () => runAction(async () => {
+  limit = Number(pageSize.value);
+  await loadTasks(1);
+}));
 
 async function checkHealth() {
   const health = document.querySelector('#health');

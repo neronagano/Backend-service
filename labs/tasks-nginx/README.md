@@ -35,7 +35,7 @@ nginx для этого запуска не используются. Остан
 | Метод и путь | Ответ |
 | --- | --- |
 | GET /apihealth | 200 и `{"status":"ok"}` |
-| GET /api/tasks | 200 и JSON-массив задач |
+| GET /api/tasks | 200 и объект со страницей задач |
 | POST /api/tasks | 201 и созданная задача |
 | PATCH /api/tasks/{id} | 200 и изменённая задача |
 | DELETE /api/tasks/{id} | 204 без тела |
@@ -56,6 +56,12 @@ nginx для этого запуска не используются. Остан
 Оба условия применяются в SQLite. Новые задачи показываются первыми.
 При одинаковом времени создания выше стоит задача с большим идентификатором.
 
+Параметр `page` задаёт страницу от 1, а `limit` задаёт число записей на странице
+от 1 до 50. По умолчанию используются страница 1 и размер 10.
+В ответе есть `items`, `page`, `limit`, `total` и `total_pages`. Счётчики
+относятся ко всем совпавшим задачам. Запрос страницы за пределами результатов
+возвращает HTTP 200 с пустым `items`.
+
 ```bash
 curl http://localhost:8085/apihealth
 curl -i http://localhost:8085/api/tasks \
@@ -63,7 +69,8 @@ curl -i http://localhost:8085/api/tasks \
   -d '{"title":"Подготовить отчёт"}'
 curl http://localhost:8085/api/tasks
 curl -G http://localhost:8085/api/tasks \
-  --data-urlencode 'q=ОТЧЁТ' --data-urlencode 'status=active'
+  --data-urlencode 'q=ОТЧЁТ' --data-urlencode 'status=active' \
+  --data-urlencode 'page=1' --data-urlencode 'limit=10'
 curl -X PATCH http://localhost:8085/api/tasks/1 \
   -H 'Content-Type: application/json' \
   -d '{"completed":true}'

@@ -71,19 +71,21 @@ with (
             for path in ("/style.css", "/app.js"):
                 assert client.get(base + path).status_code == 200
             assert client.get(base + "/apihealth").json() == {"status": "ok"}
-            assert client.get(base + "/api/tasks").json() == []
+            assert client.get(base + "/api/tasks").json() == {
+                "items": [], "page": 1, "limit": 10, "total": 0, "total_pages": 0,
+            }
             created = client.post(base + "/api/tasks", json={"title": "Проверить nginx"})
             assert created.status_code == 201
             task = created.json()
             assert task["id"] == 1 and task["title"] == "Проверить nginx"
             assert task["completed"] is False and task["created_at"].endswith("Z")
-            assert client.get(base + "/api/tasks").json() == [task]
+            assert client.get(base + "/api/tasks").json()["items"] == [task]
             invalid = client.post(base + "/api/tasks", json={"title": " "})
             assert invalid.status_code == 400 and "error" in invalid.json()
             changed = client.patch(base + "/api/tasks/1", json={"completed": True})
             assert changed.status_code == 200 and changed.json()["completed"] is True
             assert client.delete(base + "/api/tasks/1").status_code == 204
-            assert client.get(base + "/api/tasks").json() == []
+            assert client.get(base + "/api/tasks").json()["items"] == []
             listeners = subprocess.check_output(["ss", "-ltnH", "sport = :8005"], text=True)
             assert "127.0.0.1:8005" in listeners and "0.0.0.0:8005" not in listeners
             stop(backend)

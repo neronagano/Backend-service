@@ -56,6 +56,27 @@ class Task(BaseModel):
     created_at: str
 
 
+class TaskPage(BaseModel):
+    items: list[Task]
+    page: int
+    limit: int
+    total: int
+    total_pages: int
+
+
+def query_integer(value: str, name: str, maximum: int | None = None) -> int:
+    error = f"Параметр {name} должен быть целым числом от 1"
+    if maximum is not None:
+        error += f" до {maximum}"
+    try:
+        number = int(value) if value.isascii() and value.isdecimal() else 0
+    except ValueError:
+        number = 0
+    if number < 1 or (maximum is not None and number > maximum):
+        raise HTTPException(status_code=400, detail=error)
+    return number
+
+
 class TaskStore:
     def __init__(self, db_path: Path):
         self.db_path = db_path
@@ -83,13 +104,23 @@ class TaskStore:
         finally:
             db.close()
 
-    def list_tasks(self, query: str, completed: int | None) -> list[Task]:
+    def list_tasks(self, query: str, completed: int | None, page: int, limit: int) -> TaskPage:
+        filters = (query, query, completed, completed)
+        offset = (page - 1) * limit
         with self.connect() as db:
-            rows = db.execute(
-                f"SELECT * FROM tasks {TASK_FILTER} ORDER BY created_at DESC, id DESC",
-                (query, query, completed, completed),
-            ).fetchall()
-        return [Task.model_validate(dict(row)) for row in rows]
+            db.execute("BEGIN")
+            total = db.execute(f"SELECT COUNT(*) FROM tasks {TASK_FILTER}", filters).fetchone()[0]
+            rows = []
+            if offset < total:
+                rows = db.execute(
+                    f"""SELECT * FROM tasks {TASK_FILTER}
+                        ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?""",
+                    (*filters, limit, offset),
+                ).fetchall()
+        return TaskPage(
+            items=[Task.model_validate(dict(row)) for row in rows],
+            page=page, limit=limit, total=total, total_pages=(total + limit - 1) // limit,
+        )
 
     def add_task(self, data: TaskInput) -> Task:
         with self.connect() as db:
@@ -149,11 +180,14 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/api/tasks", response_model=list[Task])
-    def list_tasks(q: str = "", status: str = "all") -> list[Task]:
+    @app.get("/api/tasks", response_model=TaskPage)
+    def list_tasks(q: str = "", status: str = "all", page: str = "1", limit: str = "10") -> TaskPage:
         if status not in STATUS_FILTER:
             raise HTTPException(status_code=400, detail="Статус должен быть all, active или completed")
-        return store.list_tasks(q.strip().casefold(), STATUS_FILTER[status])
+        return store.list_tasks(
+            q.strip().casefold(), STATUS_FILTER[status],
+            query_integer(page, "page"), query_integer(limit, "limit", 50),
+        )
 
     @app.post("/api/tasks", response_model=Task, status_code=status.HTTP_201_CREATED)
     def add_task(data: TaskInput) -> Task:

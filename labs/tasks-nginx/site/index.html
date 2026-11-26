@@ -47,6 +47,22 @@
       </form>
       <p id="empty" class="secondary">Загружается список задач</p>
       <ol id="tasks"></ol>
+      <nav class="pagination" aria-label="Страницы списка">
+        <div class="page-links">
+          <button id="previous" class="secondary-button" type="button" disabled>Назад</button>
+          <span id="page-number" aria-live="polite">Страница 1</span>
+          <button id="next" class="secondary-button" type="button" disabled>Вперёд</button>
+        </div>
+        <label for="page-size">
+          На странице
+          <select id="page-size">
+            <option value="5">5</option>
+            <option value="10" selected>10</option>
+            <option value="25">25</option>
+            <option value="50">50</option>
+          </select>
+        </label>
+      </nav>
     </section>
   </main>
   <dialog id="editor" aria-labelledby="edit-heading">
