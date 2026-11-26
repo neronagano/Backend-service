@@ -16,6 +16,11 @@ TITLE_ERROR = "Название задачи должно содержать о�
 COMPLETED_ERROR = "Поле completed должно быть логическим значением"
 NOT_FOUND = "Задача не найдена"
 MAX_ID = (1 << 63) - 1
+STATUS_FILTER = {"all": None, "active": 0, "completed": 1}
+TASK_FILTER = """
+    WHERE (? = '' OR instr(CASEFOLD(title), ?) > 0)
+      AND (? IS NULL OR completed = ?)
+"""
 Title = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=200)]
 
 
@@ -71,15 +76,19 @@ class TaskStore:
     def connect(self):
         db = sqlite3.connect(self.db_path, timeout=5)
         db.row_factory = sqlite3.Row
+        db.create_function("CASEFOLD", 1, str.casefold, deterministic=True)
         try:
             with db:
                 yield db
         finally:
             db.close()
 
-    def list_tasks(self) -> list[Task]:
+    def list_tasks(self, query: str, completed: int | None) -> list[Task]:
         with self.connect() as db:
-            rows = db.execute("SELECT * FROM tasks ORDER BY id").fetchall()
+            rows = db.execute(
+                f"SELECT * FROM tasks {TASK_FILTER} ORDER BY created_at DESC, id DESC",
+                (query, query, completed, completed),
+            ).fetchall()
         return [Task.model_validate(dict(row)) for row in rows]
 
     def add_task(self, data: TaskInput) -> Task:
@@ -141,8 +150,10 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         return {"status": "ok"}
 
     @app.get("/api/tasks", response_model=list[Task])
-    def list_tasks() -> list[Task]:
-        return store.list_tasks()
+    def list_tasks(q: str = "", status: str = "all") -> list[Task]:
+        if status not in STATUS_FILTER:
+            raise HTTPException(status_code=400, detail="Статус должен быть all, active или completed")
+        return store.list_tasks(q.strip().casefold(), STATUS_FILTER[status])
 
     @app.post("/api/tasks", response_model=Task, status_code=status.HTTP_201_CREATED)
     def add_task(data: TaskInput) -> Task:

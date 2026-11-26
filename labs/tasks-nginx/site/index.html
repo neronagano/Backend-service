@@ -30,6 +30,21 @@
         <h2 id="list-heading">Добавленные задачи <span id="count">0</span></h2>
         <button id="refresh" class="secondary-button" type="button">Обновить</button>
       </div>
+      <form id="filter-form" class="filters" aria-label="Поиск и фильтрация задач">
+        <div class="search-field">
+          <label for="search">Поиск по названию</label>
+          <input id="search" name="q" type="search">
+        </div>
+        <div>
+          <label for="status-filter">Статус</label>
+          <select id="status-filter" name="status">
+            <option value="all">Все</option>
+            <option value="active">Активные</option>
+            <option value="completed">Выполненные</option>
+          </select>
+        </div>
+        <button type="submit">Применить</button>
+      </form>
       <p id="empty" class="secondary">Загружается список задач</p>
       <ol id="tasks"></ol>
     </section>

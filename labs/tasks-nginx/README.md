@@ -50,12 +50,20 @@ nginx для этого запуска не используются. Остан
 приложение создаёт таблицу `tasks`. Путь можно указать через `TASKS_DB_PATH`.
 Время создания хранится в UTC. Файл базы не требуется добавлять в Git.
 
+Для списка можно передать `q` и `status`. Поиск учитывает подстроку без учёта
+регистра, в том числе для кириллицы. Пробелы по краям запроса удаляются.
+`status` принимает `all` (по умолчанию), `active` и `completed`.
+Оба условия применяются в SQLite. Новые задачи показываются первыми.
+При одинаковом времени создания выше стоит задача с большим идентификатором.
+
 ```bash
 curl http://localhost:8085/apihealth
 curl -i http://localhost:8085/api/tasks \
   -H 'Content-Type: application/json' \
   -d '{"title":"Подготовить отчёт"}'
 curl http://localhost:8085/api/tasks
+curl -G http://localhost:8085/api/tasks \
+  --data-urlencode 'q=ОТЧЁТ' --data-urlencode 'status=active'
 curl -X PATCH http://localhost:8085/api/tasks/1 \
   -H 'Content-Type: application/json' \
   -d '{"completed":true}'

@@ -7,8 +7,13 @@ const editor = document.querySelector('#editor');
 const editForm = document.querySelector('#edit-form');
 const editTitle = document.querySelector('#edit-title');
 const editError = document.querySelector('#edit-error');
+const filterForm = document.querySelector('#filter-form');
+const searchInput = document.querySelector('#search');
+const statusInput = document.querySelector('#status-filter');
 let editingTask = null;
 let busy = false;
+let search = '';
+let statusFilter = 'all';
 
 function showMessage(text, error = false) {
   message.textContent = text;
@@ -94,10 +99,11 @@ function renderTask(task) {
 }
 
 async function loadTasks() {
-  const tasks = await request('/api/tasks');
+  const params = new URLSearchParams({ q: search, status: statusFilter });
+  const tasks = await request(`/api/tasks?${params}`);
   tasksList.replaceChildren(...tasks.map(renderTask));
   document.querySelector('#count').textContent = tasks.length;
-  empty.textContent = 'Задач пока нет';
+  empty.textContent = 'Задачи не найдены';
   empty.hidden = tasks.length !== 0;
 }
 
@@ -165,6 +171,14 @@ editor.addEventListener('cancel', (event) => {
   if (busy) event.preventDefault();
 });
 document.querySelector('#refresh').addEventListener('click', () => runAction(loadTasks));
+filterForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  return runAction(async () => {
+    search = searchInput.value.trim();
+    statusFilter = statusInput.value;
+    await loadTasks();
+  });
+});
 
 async function checkHealth() {
   const health = document.querySelector('#health');
