@@ -58,6 +58,7 @@ async def test_create_edit_complete_and_delete_persist_across_app_instances(db_p
     {"title": ""},
     {"title": " \t "},
     {"title": "я" * 201},
+    {"title": "\x00Задача"},
     {"title": 123},
     {"title": "Задача", "completed": "true"},
     {"title": "Задача", "completed": 1},
@@ -71,6 +72,7 @@ async def test_invalid_creation_returns_400(client, payload):
 @pytest.mark.parametrize("payload", [
     {},
     {"title": None},
+    {"title": "\x00Задача"},
     {"title": " "},
     {"completed": None},
     {"completed": "false"},

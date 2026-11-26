@@ -7,7 +7,10 @@ from typing import Annotated
 from fastapi import FastAPI, HTTPException, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, StrictBool, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AfterValidator, BaseModel, ConfigDict, StrictBool, StringConstraints,
+    field_validator, model_validator,
+)
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
@@ -21,7 +24,19 @@ TASK_FILTER = """
     WHERE (? = '' OR instr(CASEFOLD(title), ?) > 0)
       AND (? IS NULL OR completed = ?)
 """
-Title = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=200)]
+
+
+def valid_title(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("Название задачи не должно содержать нулевой символ")
+    return value
+
+
+Title = Annotated[
+    str,
+    StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(valid_title),
+]
 
 
 class TaskInput(BaseModel):
@@ -62,6 +77,13 @@ class TaskPage(BaseModel):
     limit: int
     total: int
     total_pages: int
+
+
+class TaskStats(BaseModel):
+    total: int
+    completed: int
+    active: int
+    completion_percent: int
 
 
 def query_integer(value: str, name: str, maximum: int | None = None) -> int:
@@ -130,6 +152,20 @@ class TaskStore:
             ).fetchone()
         return Task.model_validate(dict(row))
 
+    def stats(self) -> TaskStats:
+        with self.connect() as db:
+            row = db.execute("""
+                SELECT total, completed, total - completed AS active,
+                       COALESCE(CAST(ROUND(
+                           100.0 * completed / NULLIF(total, 0)
+                       ) AS INTEGER), 0) AS completion_percent
+                FROM (
+                    SELECT COUNT(*) AS total, COALESCE(SUM(completed), 0) AS completed
+                    FROM tasks
+                )
+            """).fetchone()
+        return TaskStats.model_validate(dict(row))
+
     def update_task(self, task_id: int, data: TaskUpdate) -> Task | None:
         if not 1 <= task_id <= MAX_ID:
             return None
@@ -161,7 +197,12 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         if kind == "extra_forbidden":
             message = "Передано неизвестное поле"
         elif location == ("body", "title"):
-            message = TITLE_ERROR
+            invalid_title = issue.get("input")
+            message = (
+                "Название задачи не должно содержать нулевой символ"
+                if isinstance(invalid_title, str) and "\x00" in invalid_title
+                else TITLE_ERROR
+            )
         elif location == ("body", "completed"):
             message = COMPLETED_ERROR
         elif location == ("body",) and kind == "value_error":
@@ -192,6 +233,10 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     @app.post("/api/tasks", response_model=Task, status_code=status.HTTP_201_CREATED)
     def add_task(data: TaskInput) -> Task:
         return store.add_task(data)
+
+    @app.get("/api/tasks/stats", response_model=TaskStats)
+    def task_stats() -> TaskStats:
+        return store.stats()
 
     @app.patch("/api/tasks/{task_id}", response_model=Task)
     def update_task(task_id: int, data: TaskUpdate) -> Task:

@@ -127,6 +127,22 @@ async function loadTasks(requestedPage = page) {
   pageNumber.textContent = totalPages > 0 ? `Страница ${page} из ${totalPages}` : 'Страница 1';
 }
 
+async function loadStats() {
+  const stats = await request('/api/tasks/stats');
+  document.querySelector('#stat-total').textContent = stats.total;
+  document.querySelector('#stat-completed').textContent = stats.completed;
+  document.querySelector('#stat-active').textContent = stats.active;
+  document.querySelector('#stat-percent').textContent = `${stats.completion_percent}%`;
+}
+
+async function loadOverview() {
+  const results = await Promise.allSettled([loadTasks(), loadStats()]);
+  const errors = results.filter((result) => result.status === 'rejected');
+  if (errors.length) {
+    throw new Error(errors.map((result) => result.reason.message).join('. '));
+  }
+}
+
 function updateControls() {
   for (const control of document.querySelectorAll('button, input, select')) {
     control.disabled = busy;
@@ -156,7 +172,7 @@ async function runAction(action) {
 
 async function refreshAfterChange(successMessage) {
   try {
-    await loadTasks();
+    await loadOverview();
     showMessage(successMessage);
   } catch (error) {
     showMessage(`${successMessage}. ${error.message}`, true);
@@ -192,7 +208,7 @@ document.querySelector('#cancel-edit').addEventListener('click', () => editor.cl
 editor.addEventListener('cancel', (event) => {
   if (busy) event.preventDefault();
 });
-document.querySelector('#refresh').addEventListener('click', () => runAction(loadTasks));
+document.querySelector('#refresh').addEventListener('click', () => runAction(loadOverview));
 filterForm.addEventListener('submit', (event) => {
   event.preventDefault();
   return runAction(async () => {
@@ -219,11 +235,4 @@ async function checkHealth() {
 }
 
 checkHealth();
-runAction(async () => {
-  try {
-    await loadTasks();
-  } catch (error) {
-    empty.hidden = true;
-    throw error;
-  }
-});
+runAction(loadOverview);

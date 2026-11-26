@@ -39,8 +39,9 @@ nginx для этого запуска не используются. Остан
 | POST /api/tasks | 201 и созданная задача |
 | PATCH /api/tasks/{id} | 200 и изменённая задача |
 | DELETE /api/tasks/{id} | 204 без тела |
+| GET /api/tasks/stats | 200 и статистика по всем задачам |
 
-Название задачи содержит от 1 до 200 символов после удаления пробелов по краям.
+Название задачи содержит от 1 до 200 символов после удаления пробелов по краям и не содержит нулевого символа.
 Поле `completed` принимает только JSON-значения `true` и `false`. В новом объекте
 оно по умолчанию равно `false`. В PATCH передаётся хотя бы одно изменяемое поле.
 Неверные данные возвращают HTTP 400, для отсутствующей задачи возвращается HTTP 404.
@@ -62,19 +63,25 @@ nginx для этого запуска не используются. Остан
 относятся ко всем совпавшим задачам. Запрос страницы за пределами результатов
 возвращает HTTP 200 с пустым `items`.
 
+`GET /api/tasks/stats` возвращает `total`, `completed`, `active`
+и `completion_percent`. Показатели рассчитываются по всей базе, независимо
+от текущих фильтров. При пустой базе все четыре значения равны нулю.
+
 ```bash
 curl http://localhost:8085/apihealth
-curl -i http://localhost:8085/api/tasks \
+task_id=$(curl -fsS http://localhost:8085/api/tasks \
   -H 'Content-Type: application/json' \
-  -d '{"title":"Подготовить отчёт"}'
+  -d '{"title":"Подготовить отчёт"}' \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
 curl http://localhost:8085/api/tasks
 curl -G http://localhost:8085/api/tasks \
   --data-urlencode 'q=ОТЧЁТ' --data-urlencode 'status=active' \
   --data-urlencode 'page=1' --data-urlencode 'limit=10'
-curl -X PATCH http://localhost:8085/api/tasks/1 \
+curl -X PATCH "http://localhost:8085/api/tasks/$task_id" \
   -H 'Content-Type: application/json' \
   -d '{"completed":true}'
-curl -i -X DELETE http://localhost:8085/api/tasks/1
+curl -i -X DELETE "http://localhost:8085/api/tasks/$task_id"
+curl http://localhost:8085/api/tasks/stats
 ```
 
 Путь `/apihealth` сохранён ровно как в задании. Для него предусмотрен отдельный
